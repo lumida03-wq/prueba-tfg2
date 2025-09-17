@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mapa turístico interactivo</title>
+  <!-- Leaflet -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <!-- MarkerCluster (agrupación de marcadores) -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"
+  />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"
+  />
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <!-- Fuse.js para búsqueda en el cliente -->
+  <script src="https://unpkg.com/fuse.js@6.6.2"></script>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131a2a;
+      --muted: #93a4bf;
+      --text: #e9edf7;
+      --accent: #5eead4;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      grid-template-rows: 56px 1fr;
+      grid-template-areas:
+        "header header"
+        "sidebar map";
+      font-family: system-ui, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      color: var(--text);
+      background: radial-gradient(1200px 800px at 10% -10%, #1b2540, #0b1020);
+    }
+    header {
+      grid-area: header;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 16px;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+      background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0));
+      backdrop-filter: blur(4px);
+      position: sticky; top: 0; z-index: 1000;
+    }
+    header h1 { font-size: 16px; margin: 0; letter-spacing: .3px; }
+    header .badge { font-size: 12px; opacity: .8; }
+
+    #sidebar {
+      grid-area: sidebar;
+      padding: 16px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0));
+      border-right: 1px solid rgba(255,255,255,0.06);
+      overflow: auto;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 16px;
+      padding: 12px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.25);
+    }
+    .controls { display: grid; gap: 10px; }
+    .row { display: grid; gap: 8px; }
+    .label { font-size: 12px; color: var(--muted); }
+    input[type="text"], select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.1);
+      background: #0e1630;
+      color: var(--text);
+      outline: none;
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip {
+      padding: 6px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+      border: 1px solid rgba(255,255,255,0.1); background: #0e1630; color: var(--text);
+    }
+    .chip.active { outline: 2px solid var(--accent); }
+    .legend { display: grid; gap: 6px; font-size: 13px; }
+    .legend-item { display: flex; align-items: center; gap: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
+
+    #map { grid-area: map; height: calc(100vh - 56px); }
+
+    .leaflet-popup-content { font-size: 14px; }
+    .popup-title { font-weight: 700; margin-bottom: 6px; }
+    .popup-sub { color: #8ea2c9; font-size: 12px; margin-bottom: 8px; }
+    .popup-img { width: 100%; border-radius: 10px; margin: 8px 0; border: 1px solid rgba(255,255,255,0.1); }
+    .btn {
+      display: inline-block; padding: 8px 10px; border-radius: 10px; text-decoration: none;
+      border: 1px solid rgba(255,255,255,0.12); color: var(--text); background: #0e1630;
+    }
+    .btn:hover { filter: brightness(1.2); }
+
+    @media (max-width: 900px) {
+      body { grid-template-columns: 1fr; grid-template-rows: 56px auto 1fr; grid-template-areas: "header" "sidebar" "map"; }
+      #map { height: 60vh; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Mapa turístico interactivo <span class="badge">• Plantilla</span></h1>
+    <div class="badge">Leaflet + MarkerCluster</div>
+  </header>
+
+  <aside id="sidebar">
+    <div class="card">
+      <div class="controls">
+        <div class="row">
+          <label class="label" for="search">Buscar (nombre, categoría, ciudad)</label>
+          <input id="search" type="text" placeholder="Ej.: sardana, castillo, tapas…" />
+        </div>
+        <div class="row">
+          <div class="label">Filtrar por categoría</div>
+          <div class="chips" id="category-chips"></div>
+        </div>
+        <div class="row">
+          <div class="label">Leyenda</div>
+          <div class="legend" id="legend"></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div id="map"></div>
+
+  <script>
+    // ========= 1) Tus datos como array de objetos =========
+    // Puedes editar/añadir puntos aquí o cargar un GeoJSON externo más adelante.
+    const PLACES = [
+      {
+        id: 1,
+        nombre: "Castellers a la Plaça de la Font",
+        categoria: "Atractivo cultural",
+        ciudad: "Tarragona",
+        coords: [41.1189, 1.2445],
+        descripcion: "Exhibiciones de castells durante Santa Tecla.",
+        url: "https://www.tarragonaturisme.cat",
+        imagen: "https://images.unsplash.com/photo-1578496781985-11c98b3fdf91?q=80&w=1200&auto=format&fit=crop"
+      },
+      {
+        id: 2,
+        nombre: "Restaurant Els Arcs",
+        categoria: "Restaurante",
+        ciudad: "Tarragona",
+        coords: [41.1183, 1.258],
+        descripcion: "Cocina mediterránea con producto local.",
+        url: "https://www.elsarcs.com",
+        imagen: "https://images.unsplash.com/photo-1544025162-d76694265947?q=80&w=1200&auto=format&fit=crop"
+      },
+      {
+        id: 3,
+        nombre: "Platja de Cambrils",
+        categoria: "Naturaleza",
+        ciudad: "Cambrils",
+        coords: [41.0706, 1.0621],
+        descripcion: "Playa amplia con paseo marítimo y servicios.",
+        url: "https://www.cambrils.cat/turisme",
+        imagen: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?q=80&w=1200&auto=format&fit=crop"
+      },
+      {
+        id: 4,
+        nombre: "Rutes de dansa del Tarragonès",
+        categoria: "Ruta/Experiencia",
+        ciudad: "Varios municipios",
+        coords: [41.143, 1.241],
+        descripcion: "Itinerarios temáticos por academias y estilos (flamenco, ballet, hip hop…).",
+        url: "#",
+        imagen: "https://images.unsplash.com/photo-1476136236990-838240be4859?q=80&w=1200&auto=format&fit=crop"
+      }
+    ];
+
+    // ========= 2) Configuración de categorías y colores =========
+    const CATEGORIES = {
+      "Atractivo cultural": { color: "#ef4444" },
+      "Restaurante": { color: "#22c55e" },
+      "Naturaleza": { color: "#3b82f6" },
+      "Ruta/Experiencia": { color: "#eab308" }
+    };
+
+    // ========= 3) Inicializa el mapa =========
+    const map = L.map('map', {
+      zoomControl: true,
+      minZoom: 2
+    }).setView([41.12, 1.24], 10);
+
+    // Base OSM (puedes cambiar a Mapbox, Carto, etc.)
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contrib.'
+    }).addTo(map);
+
+    // ========= 4) Iconos por categoría =========
+    function makeDivIcon(hex) {
+      return L.divIcon({
+        className: 'custom-div-icon',
+        html: `<div style="background:${hex}; width:14px; height:14px; border-radius:50%; border:2px solid white; box-shadow:0 0 0 2px rgba(0,0,0,.25)"></div>`,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9]
+      });
+    }
+
+    // ========= 5) Cluster layer =========
+    const cluster = L.markerClusterGroup({
+      chunkedLoading: true,
+      spiderfyOnMaxZoom: true,
+      showCoverageOnHover: false,
+    });
+
+    // ========= 6) Crear marcadores =========
+    let markers = [];
+    function buildMarkers(data) {
+      cluster.clearLayers();
+      markers = data.map(p => {
+        const color = (CATEGORIES[p.categoria]?.color) || '#0ea5e9';
+        const m = L.marker(p.coords, { icon: makeDivIcon(color) });
+        m.bindPopup(`
+          <div class="popup">
+            <div class="popup-title">${p.nombre}</div>
+            <div class="popup-sub">${p.categoria} • ${p.ciudad}</div>
+            ${p.imagen ? `<img class="popup-img" src="${p.imagen}" alt="${p.nombre}">` : ''}
+            <div style="margin-bottom:8px">${p.descripcion || ''}</div>
+            ${p.url ? `<a class="btn" target="_blank" rel="noopener" href="${p.url}">Más info</a>` : ''}
+          </div>
+        `);
+        m.featureData = p; // guardamos datos para filtrar/buscar
+        return m;
+      });
+      cluster.addLayers(markers);
+      map.addLayer(cluster);
+      if (markers.length) {
+        const group = L.featureGroup(markers);
+        map.fitBounds(group.getBounds().pad(0.2));
+      }
+    }
+
+    buildMarkers(PLACES);
+
+    // ========= 7) UI: leyenda + chips de categorías =========
+    const legendEl = document.getElementById('legend');
+    const chipsEl = document.getElementById('category-chips');
+    const cats = Object.keys(CATEGORIES);
+
+    cats.forEach(cat => {
+      const item = document.createElement('div');
+      item.className = 'legend-item';
+      item.innerHTML = `<span class="dot" style="background:${CATEGORIES[cat].color}"></span><span>${cat}</span>`;
+      legendEl.appendChild(item);
+
+      const chip = document.createElement('button');
+      chip.className = 'chip';
+      chip.textContent = cat;
+      chip.dataset.cat = cat;
+      chip.addEventListener('click', () => {
+        chip.classList.toggle('active');
+        applyFilters();
+      });
+      chipsEl.appendChild(chip);
+    });
+
+    // ========= 8) Búsqueda con Fuse =========
+    const fuse = new Fuse(PLACES, {
+      keys: ['nombre', 'categoria', 'ciudad', 'descripcion'],
+      threshold: 0.35,
+      ignoreLocation: true,
+    });
+
+    const searchInput = document.getElementById('search');
+    searchInput.addEventListener('input', applyFilters);
+
+    function applyFilters() {
+      const activeCats = [...document.querySelectorAll('.chip.active')].map(el => el.dataset.cat);
+      const q = searchInput.value.trim();
+
+      let base = PLACES;
+      if (activeCats.length) base = base.filter(p => activeCats.includes(p.categoria));
+      if (q.length >= 2) base = fuse.search(q).map(r => r.item).filter(p => base.includes(p));
+
+      buildMarkers(base);
+    }
+
+    // ========= 9) Cómo cargar datos externos (opcional) =========
+    // Ejemplo (descomentando y sustituyendo URL):
+    // fetch('data/poi.geojson').then(r => r.json()).then(geo => {
+    //   const fromGeo = geo.features.map((f, i) => ({
+    //     id: i+1,
+    //     nombre: f.properties.nombre,
+    //     categoria: f.properties.categoria,
+    //     ciudad: f.properties.ciudad,
+    //     coords: [f.geometry.coordinates[1], f.geometry.coordinates[0]],
+    //     descripcion: f.properties.descripcion,
+    //     url: f.properties.url,
+    //     imagen: f.properties.imagen,
+    //   }));
+    //   buildMarkers(fromGeo);
+    // });
+
+    // ========= 10) Atajos UX =========
+    // Enter en búsqueda enfoca mapa a resultados
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && markers.length) {
+        const group = L.featureGroup(markers);
+        map.fitBounds(group.getBounds().pad(0.2));
+      }
+    });
+  </script>
+</body>
+</html>
